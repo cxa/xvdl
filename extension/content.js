@@ -409,16 +409,37 @@
 
     const response = await new Promise((resolve) => {
       const port = extensionApi.runtime.connect({ name: "xvdl-download" });
-      const onDisconnect = () => finish({ status: "unknown" });
+      let submitted = false;
+      let settled = false;
+      const unavailable = {
+        ok: false,
+        error: "Could not connect to XVDL. Quit and reopen X or Safari, then try again. No download was started."
+      };
+      const onDisconnect = () => finish(submitted ? { status: "unknown" } : unavailable);
+      const readyTimeout = window.setTimeout(() => finish(unavailable), 5000);
       // Safari unloads idle background workers even while a native reply is pending.
       const keepalive = window.setInterval(() => send({ type: "xvdl-keepalive" }), 15_000);
 
       function finish(result) {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(readyTimeout);
         window.clearInterval(keepalive);
-        port.onMessage.removeListener(finish);
+        port.onMessage.removeListener(onMessage);
         port.onDisconnect.removeListener(onDisconnect);
         port.disconnect();
         resolve(result);
+      }
+
+      function onMessage(message) {
+        if (message?.type === "xvdl-ready") {
+          if (submitted) return;
+          window.clearTimeout(readyTimeout);
+          submitted = true;
+          send({ type: "xvdl-download", url, filename });
+        } else if (submitted) {
+          finish(message);
+        }
       }
 
       function send(message) {
@@ -429,9 +450,10 @@
         }
       }
 
-      port.onMessage.addListener(finish);
+      port.onMessage.addListener(onMessage);
       port.onDisconnect.addListener(onDisconnect);
-      send({ type: "xvdl-download", url, filename });
+      // Confirm the background is listening before submitting a native download.
+      send({ type: "xvdl-prepare" });
     });
 
     if (typeof response?.ok !== "boolean") {

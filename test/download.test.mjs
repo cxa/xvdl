@@ -7,6 +7,58 @@ import vm from "node:vm";
 const backgroundSource = await readFile(new URL("../extension/background.js", import.meta.url), "utf8");
 const contentSource = await readFile(new URL("../extension/content.js", import.meta.url), "utf8");
 
+test("an unavailable background reports no download started instead of unknown status", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const page = createPage({ backgroundUnavailable: true });
+  await page.click();
+  assert.equal(page.nativeCalls, 0);
+  assert.equal(page.downloadMessages, 0, "do not submit a download before the background acknowledges readiness");
+  assert.equal(page.toast().dataset.xvdlState, "error");
+  assert.match(page.toast().textContent, /reopen/i);
+  assert.match(page.toast().textContent, /No download was started/);
+  assert.equal(page.openPorts, 0);
+});
+
+test("a background that never acknowledges readiness times out without submitting a download", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const page = createPage({ backgroundUnresponsive: true });
+  const pending = page.click();
+  t.mock.timers.tick(5000);
+  await pending;
+  assert.equal(page.nativeCalls, 0);
+  assert.equal(page.downloadMessages, 0);
+  assert.equal(page.toast().dataset.xvdlState, "error");
+  assert.match(page.toast().textContent, /No download was started/);
+  assert.equal(page.openPorts, 0);
+  const sent = page.portMessages;
+  t.mock.timers.tick(60_000);
+  assert.equal(page.portMessages, sent, "stop connection traffic after readiness times out");
+});
+
+test("readiness replies submit once and cannot submit after the connection times out", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const page = createPage({ manualReady: true });
+  const pending = page.click();
+  assert.equal(page.nativeCalls, 0);
+  page.ready();
+  page.ready();
+  assert.equal(page.nativeCalls, 1);
+  assert.equal(page.downloadMessages, 1);
+  assert.equal(page.toast(), undefined);
+  page.complete({ ok: true, path: "/Downloads/video.mp4" });
+  await pending;
+  assert.equal(page.toast().dataset.xvdlState, "done");
+
+  const late = createPage({ manualReady: true });
+  const timedOut = late.click();
+  t.mock.timers.tick(5000);
+  await timedOut;
+  late.ready();
+  assert.equal(late.nativeCalls, 0);
+  assert.equal(late.downloadMessages, 0);
+  assert.equal(late.toast().dataset.xvdlState, "error");
+});
+
 test("long downloads keep their reply channel alive and report the actual result", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
   const page = createPage();
@@ -108,8 +160,10 @@ test("update prompts wait for downloads and their result, then open the updater 
   assert.equal(later.updateChecks, 2);
 });
 
-function createPage({ updateVersion = "" } = {}) {
+function createPage({ updateVersion = "", backgroundUnavailable = false, backgroundUnresponsive = false, manualReady = false } = {}) {
   let complete, reject, nativeCalls = 0, portMessages = 0, lastActivity = Date.now();
+  let downloadMessages = 0;
+  let ready;
   let updateChecks = 0, openUpdateCalls = 0, openUpdateResult = { ok: true };
   const storage = {};
   const connections = new Set();
@@ -153,11 +207,18 @@ function createPage({ updateVersion = "" } = {}) {
           assert.equal(closed, false, "must not send on a closed port");
           lastActivity = Date.now();
           portMessages++;
+          if (from === client && message.type === "xvdl-download") downloadMessages++;
+          if (backgroundUnavailable || backgroundUnresponsive) return;
+          if (manualReady && message.type === "xvdl-ready") {
+            ready = () => to.onMessage.fire(message);
+            return;
+          }
           to.onMessage.fire(message);
         };
       }
       connections.add(client);
-      onConnect.fire(server);
+      if (backgroundUnavailable) queueMicrotask(() => client.disconnect());
+      else if (!backgroundUnresponsive) onConnect.fire(server);
       return client;
     }
   };
@@ -184,6 +245,7 @@ function createPage({ updateVersion = "" } = {}) {
   return {
     button,
     click: () => window.check.onDownloadClick({ currentTarget: button, preventDefault() {}, stopPropagation() {} }),
+    ready: () => ready(),
     complete: (response) => complete(response),
     reject: (error) => reject(error),
     disconnect: () => { for (const port of connections) port.disconnect(); },
@@ -194,6 +256,7 @@ function createPage({ updateVersion = "" } = {}) {
     get updateChecks() { return updateChecks; },
     get openUpdateCalls() { return openUpdateCalls; },
     get nativeCalls() { return nativeCalls; },
+    get downloadMessages() { return downloadMessages; },
     get portMessages() { return portMessages; },
     get openPorts() { return connections.size; },
     unloadIdleBackground() {

@@ -49,6 +49,11 @@
     let disconnected = false;
     port.onDisconnect.addListener(() => { disconnected = true; });
     port.onMessage.addListener((message) => {
+      if (message?.type === "xvdl-prepare" && !started) {
+        port.postMessage({ type: "xvdl-ready" });
+        return;
+      }
+
       if (message?.type !== "xvdl-download" || started) {
         return;
       }
