@@ -181,7 +181,9 @@
     const quotedItems = items
       .filter((item) => quotedTweetIds.has(item.tweetId))
       .map((item) => ({ ...item, tweetId }));
-    const resolvedItems = directItems.length > 0 ? directItems : quotedItems;
+    const resolvedItems = directItems.length > 0
+      ? [...directItems, ...items.filter((item) => quotedTweetIds.has(item.tweetId))]
+      : quotedItems;
     if (resolvedItems.length === 0) {
       throw new Error("Tweet media request did not include downloadable video variants.");
     }
@@ -402,10 +404,10 @@
     const items = [];
     const seen = new WeakSet();
 
-    walk(root, "", null);
+    walk(root, "", null, 0);
     return items;
 
-    function walk(value, tweetId, parentMedia) {
+    function walk(value, tweetId, parentMedia, mediaIndex) {
       if (!value || typeof value !== "object") {
         return;
       }
@@ -418,13 +420,16 @@
 
       const nextTweetId = getTweetId(value) || tweetId;
       const media = getMediaObject(value) || parentMedia;
-      const variants = getVariants(value);
+      const variants = media === value || !media ? getVariants(value) : [];
 
       if (variants.length > 0) {
         const inferredTweetId = nextTweetId || getTweetIdFromMedia(media) || getTweetIdFromMedia(value);
         if (inferredTweetId) {
           items.push({
             tweetId: inferredTweetId,
+            sourceTweetId: inferredTweetId,
+            mediaId: getMediaId(media || value, variants),
+            mediaIndex,
             source,
             poster: getPoster(media || value),
             variants
@@ -433,14 +438,17 @@
       }
 
       if (Array.isArray(value)) {
-        for (const child of value) {
-          walk(child, nextTweetId, media);
+        for (const [index, child] of value.entries()) {
+          walk(child, nextTweetId, media, getMediaObject(child) ? index + 1 : mediaIndex);
         }
         return;
       }
 
-      for (const child of Object.values(value)) {
-        walk(child, nextTweetId, media);
+      for (const [key, child] of Object.entries(value)) {
+        if (key === "entities" && (value.extended_entities?.media?.length || value.mediaDetails?.length)) {
+          continue;
+        }
+        walk(child, nextTweetId, media, mediaIndex);
       }
     }
   }
@@ -515,6 +523,11 @@
     return media?.media_url_https || media?.media_url || media?.preview_image_url || "";
   }
 
+  function getMediaId(media, variants) {
+    const videoId = variants[0]?.url.match(/\/(?:ext_tw_video|amplify_video|tweet_video)\/([^/]+)/)?.[1];
+    return String(videoId || media?.id_str || media?.media_key || getPoster(media) || variants[0]?.url || "");
+  }
+
   function getTweetIdFromMedia(media) {
     const values = [
       media?.expanded_url,
@@ -559,16 +572,17 @@
   }
 
   function dedupeItems(items) {
-    const byTweetId = new Map();
+    const byMedia = new Map();
 
     for (const item of items) {
       if (!item.tweetId) {
         continue;
       }
 
-      const previous = byTweetId.get(item.tweetId);
+      const key = `${item.tweetId}:${item.mediaId}`;
+      const previous = byMedia.get(key);
       if (!previous) {
-        byTweetId.set(item.tweetId, item);
+        byMedia.set(key, item);
         continue;
       }
 
@@ -577,14 +591,15 @@
         variants.set(variant.url, variant);
       }
 
-      byTweetId.set(item.tweetId, {
+      byMedia.set(key, {
         ...previous,
+        mediaIndex: previous.mediaIndex || item.mediaIndex,
         poster: previous.poster || item.poster,
         variants: [...variants.values()]
       });
     }
 
-    return [...byTweetId.values()];
+    return [...byMedia.values()];
   }
 
   function emitItems(items) {

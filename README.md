@@ -33,6 +33,8 @@ For Safari web apps created with Add to Dock, open the web app, choose the app n
 
 Open a post on X/Twitter that contains a video. When XVDL can find a downloadable MP4 variant, the `XVDL` button appears on the video. Click it to save the video to Downloads.
 
+For posts with multiple videos, each video has its own button and downloads its own highest-quality MP4. Filenames include the attachment number to distinguish the videos.
+
 The button only appears when the page exposes downloadable video data for that post.
 
 When an update is available, XVDL shows an **Update / Later** prompt near a visible video at most once a day. It waits until downloads and their status messages finish. **Update** opens XVDL, where Sparkle verifies and installs the release. You can also open XVDL and choose **XVDL > Check for Updates…**.

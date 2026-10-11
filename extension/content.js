@@ -2,6 +2,7 @@
   const extensionApi = globalThis.browser ?? globalThis.chrome;
   const mediaByTweetId = new Map();
   const mediaResolvers = new Map();
+  const buttonContexts = new WeakMap();
   const toastTimers = new WeakMap();
   let observer = null;
   let scanScheduled = false;
@@ -27,7 +28,7 @@
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["href", "src", "aria-label", "data-testid"]
+      attributeFilter: ["href", "src", "poster", "aria-label", "data-testid"]
     });
 
     window.addEventListener("locationchange", scheduleScan);
@@ -72,20 +73,24 @@
     }
 
     if (event.data.type === "media-items") {
-      let changed = false;
+      const changed = new Set();
       for (const item of event.data.items || []) {
         if (!item.tweetId || !Array.isArray(item.variants) || item.variants.length === 0) {
           continue;
         }
 
-        const previous = mediaByTweetId.get(item.tweetId);
-        const next = mergeMediaItem(previous, item);
-        mediaByTweetId.set(item.tweetId, next);
-        resolveMediaRequest(item.tweetId, next);
-        changed = true;
+        const items = mediaByTweetId.get(item.tweetId) || [];
+        const index = items.findIndex((previous) => mediaKey(previous) === mediaKey(item));
+        if (index < 0) items.push(mergeMediaItem(null, item));
+        else items[index] = mergeMediaItem(items[index], item);
+        mediaByTweetId.set(item.tweetId, items);
+        changed.add(item.tweetId);
       }
 
-      if (changed) {
+      for (const tweetId of changed) {
+        resolveMediaRequest(tweetId, mediaByTweetId.get(tweetId));
+      }
+      if (changed.size) {
         scheduleScan();
       }
     }
@@ -110,11 +115,18 @@
     }
 
     return {
+      ...previous,
+      ...item,
       tweetId: item.tweetId || previous?.tweetId,
+      mediaIndex: item.mediaIndex || previous?.mediaIndex || 0,
       poster: item.poster || previous?.poster || "",
       source: item.source || previous?.source || "",
       variants: [...variants.values()].sort(compareVariants)
     };
+  }
+
+  function mediaKey(item) {
+    return `${item.sourceTweetId || item.tweetId}:${item.mediaId || item.poster || item.variants[0]?.url}`;
   }
 
   function scheduleScan() {
@@ -207,34 +219,16 @@
       return;
     }
 
-    const hasVideo = Boolean(
-      article.querySelector("video") ||
-        article.querySelector('[data-testid="videoPlayer"]') ||
-        article.querySelector('[aria-label*="Play video" i]')
-    );
-
-    const existing = article.querySelector(":scope .xvdl-download-button");
-    if (!hasVideo) {
-      existing?.remove();
-      return;
+    const targets = findVideoOverlayHosts(article);
+    for (const button of article.querySelectorAll(".xvdl-download-button")) {
+      if (!targets.includes(button.parentElement)) button.remove();
     }
-
-    const tweetId = findTweetId(article);
-    const media = tweetId ? mediaByTweetId.get(tweetId) : null;
-    const target = findVideoOverlayHost(article);
-
-    if (!target) {
-      return;
-    }
-
-    target.classList.add("xvdl-video-overlay-host");
-
-    const button = existing || createButton();
-    button.dataset.tweetId = tweetId || "";
-    updateButton(button, media, tweetId);
-
-    if (button.parentElement !== target) {
-      target.append(button);
+    for (const target of targets) {
+      target.classList.add("xvdl-video-overlay-host");
+      const button = target.querySelector(":scope > .xvdl-download-button") || createButton();
+      buttonContexts.set(button, target);
+      refreshButtonMedia(button);
+      if (button.parentElement !== target) target.append(button);
     }
   }
 
@@ -250,7 +244,6 @@
       return;
     }
 
-    const media = mediaByTweetId.get(tweetId);
     const candidates = document.querySelectorAll('[data-testid="videoPlayer"], video');
 
     for (const candidate of candidates) {
@@ -261,10 +254,11 @@
 
       target.classList.add("xvdl-video-overlay-host", "xvdl-detail-overlay-host");
 
-      const button = target.querySelector(":scope > .xvdl-download-button--detail") || createButton();
+      const button = target.querySelector(":scope > .xvdl-download-button") || createButton();
+      button.classList.remove("xvdl-download-button--thumbnail");
       button.classList.add("xvdl-download-button--detail");
-      button.dataset.tweetId = tweetId;
-      updateButton(button, media, tweetId);
+      buttonContexts.set(button, target);
+      refreshButtonMedia(button);
 
       if (button.parentElement !== target) {
         target.append(button);
@@ -279,9 +273,10 @@
 
     const tweetId = getTweetIdFromUrl(link.href);
     const target = findThumbnailOverlayHost(link);
-    const existing = target?.querySelector(":scope > .xvdl-download-button--thumbnail") || null;
+    const existing = target?.querySelector(":scope > .xvdl-download-button") || null;
+    if (existing?.classList.contains("xvdl-download-button--detail")) return;
     const nested = link.querySelector(":scope .xvdl-download-button--thumbnail");
-    const media = tweetId ? mediaByTweetId.get(tweetId) : null;
+    const media = selectMediaForHost(link, tweetId);
 
     if (!tweetId || !target || !isVideoThumbnailLink(link, media)) {
       existing?.remove();
@@ -293,8 +288,8 @@
 
     const button = existing || nested || createButton();
     button.classList.add("xvdl-download-button--thumbnail");
-    button.dataset.tweetId = tweetId;
-    updateButton(button, media, tweetId);
+    buttonContexts.set(button, link);
+    refreshButtonMedia(button);
 
     if (button.parentElement !== target) {
       target.append(button);
@@ -340,6 +335,68 @@
         : "Waiting for post video data";
   }
 
+  function refreshButtonMedia(button) {
+    const host = buttonContexts.get(button) || button.parentElement;
+    const article = host?.closest("article");
+    const tweetId = article ? findTweetId(article)
+      : getTweetIdFromUrl(host?.href || location.href);
+    const media = selectMediaForHost(host, tweetId, article);
+    button.dataset.tweetId = tweetId || "";
+    updateButton(button, media, tweetId);
+    return media;
+  }
+
+  function normalizePoster(value) {
+    try {
+      const url = new URL(value, location.origin);
+      return `${url.origin}${url.pathname.replace(/\.(?:jpe?g|png|webp)(?::\w+)?$/i, "")}`;
+    } catch {
+      return "";
+    }
+  }
+
+  function selectMediaForHost(host, tweetId, article = host?.closest("article")) {
+    if (!host || !tweetId) return null;
+    const tweetIds = new Set([tweetId]);
+    for (const link of article?.querySelectorAll('a[href*="/status/"]') || []) {
+      const id = getTweetIdFromUrl(link.href);
+      if (id) tweetIds.add(id);
+    }
+    const items = [...new Map([...tweetIds].flatMap((id) => mediaByTweetId.get(id) || [])
+      .map((item) => [mediaKey(item), item])).values()];
+    const video = host.querySelector("video");
+    const posters = [video?.poster, ...[...host.querySelectorAll("img")]
+      .map((img) => img.src).filter((url) => /(?:video_thumb|tweet_video_thumb)\//.test(url || ""))]
+      .filter(Boolean);
+    if (posters.length) {
+      const matches = items.filter((item) => posters.some((poster) => normalizePoster(poster) === normalizePoster(item.poster)));
+      return matches.length === 1 ? matches[0] : null;
+    }
+    const src = video?.currentSrc || video?.src;
+    if (/^https:\/\/video\.twimg\.com\//i.test(src || "")) {
+      const matches = items.filter((item) => item.variants.some((variant) => variant.url === src));
+      return matches.length === 1 ? matches[0] : null;
+    }
+    // An attachment route is useful for a modal/thumbnail without a poster.
+    // Never apply the page route to every player in an article.
+    const route = host.href || (!article ? location.href : "");
+    const index = getMediaIndexFromUrl(route);
+    if (index) {
+      const ownerId = getTweetIdFromUrl(route);
+      const matches = items.filter((item) => (item.sourceTweetId || item.tweetId) === ownerId && item.mediaIndex === index);
+      return matches.length === 1 ? matches[0] : null;
+    }
+    return null;
+  }
+
+  function getMediaIndexFromUrl(value) {
+    try {
+      return Number(new URL(value, location.origin).pathname.match(/\/(?:video|photo)\/(\d+)(?:\/|$)/)?.[1] || 0);
+    } catch {
+      return 0;
+    }
+  }
+
   async function onDownloadClick(event) {
     event.preventDefault();
     event.stopPropagation();
@@ -349,8 +406,8 @@
       return;
     }
 
+    let media = refreshButtonMedia(button);
     const tweetId = button.dataset.tweetId;
-    let media = mediaByTweetId.get(tweetId);
     let variant = media ? chooseBestVariant(media) : null;
 
     if (!tweetId) {
@@ -367,7 +424,9 @@
 
     try {
       if (!variant) {
-        media = await requestTweetMedia(tweetId);
+        await requestTweetMedia(tweetId);
+        media = refreshButtonMedia(button);
+        if (button.dataset.tweetId !== tweetId) return;
         variant = media ? chooseBestVariant(media) : null;
       }
 
@@ -377,7 +436,9 @@
         return;
       }
 
-      const filename = buildFilename(tweetId, variant);
+      const ownerId = media.sourceTweetId || media.tweetId || tweetId;
+      const count = (mediaByTweetId.get(ownerId) || mediaByTweetId.get(tweetId) || []).length;
+      const filename = buildFilename(ownerId, variant, media, count);
       const response = await saveMediaWithNativeApp(variant.url, filename);
       if (response.status === "unknown") {
         showToast(toastHost, "Download status unavailable. The video may still be downloading; check Downloads before retrying.", "unknown");
@@ -468,11 +529,6 @@
   }
 
   function requestTweetMedia(tweetId) {
-    const cached = mediaByTweetId.get(tweetId);
-    if (chooseBestVariant(cached)) {
-      return Promise.resolve(cached);
-    }
-
     const pending = mediaResolvers.get(tweetId);
     if (pending) {
       return pending.promise;
@@ -485,12 +541,9 @@
         reject(new Error("Timed out while loading video data."));
       }, 7000);
 
-      mediaResolvers.set(tweetId, {
-        reject,
-        resolve,
-        timeout
-      });
+      mediaResolvers.set(tweetId, { reject, resolve, timeout });
     });
+    mediaResolvers.get(tweetId).promise = promise;
 
     window.postMessage({
       source: "xvdl-content",
@@ -574,19 +627,20 @@
     }, 900);
   }
 
-  function findVideoOverlayHost(article) {
+  function findVideoOverlayHosts(article) {
     const candidates = article.querySelectorAll(
       '[data-testid="videoPlayer"], video, [aria-label*="Play video" i]'
     );
 
+    const hosts = new Set();
     for (const candidate of candidates) {
       const host = normalizeVideoHost(candidate, article);
       if (host) {
-        return host;
+        hosts.add(host);
       }
     }
 
-    return null;
+    return [...hosts];
   }
 
   function normalizeStandaloneVideoHost(candidate) {
@@ -595,7 +649,7 @@
     }
 
     const player = candidate.closest('[data-testid="videoPlayer"]');
-    if (player instanceof HTMLElement && !player.closest("article")) {
+    if (player instanceof HTMLElement && !player.closest("article") && player.querySelectorAll("video").length <= 1) {
       return player;
     }
 
@@ -691,7 +745,7 @@
     }
 
     const player = host.closest('[data-testid="videoPlayer"]');
-    if (player instanceof HTMLElement && article.contains(player)) {
+    if (player instanceof HTMLElement && article.contains(player) && player.querySelectorAll("video").length <= 1) {
       return player;
     }
 
@@ -700,7 +754,9 @@
     }
 
     while (host instanceof HTMLElement && host !== article) {
-      if (host.querySelector("video") || host.matches('[aria-label*="Play video" i]')) {
+      const videos = host.querySelectorAll("video");
+      if (videos.length > 1) return null;
+      if (videos.length === 1 || host.matches('[aria-label*="Play video" i]')) {
         return host;
       }
 
@@ -778,10 +834,11 @@
     return "Download video";
   }
 
-  function buildFilename(tweetId, variant) {
+  function buildFilename(tweetId, variant, media, count) {
     const extension = isMp4Url(variant.url) ? "mp4" : "m3u8";
     const bitrate = Number(variant.bitrate || 0);
     const quality = bitrate > 0 ? `-${Math.round(bitrate / 1000)}kbps` : "";
-    return `x-${tweetId}${quality}.${extension}`;
+    const attachment = count > 1 || media.mediaIndex > 1 ? `-video-${media.mediaIndex || media.mediaId}` : "";
+    return `x-${tweetId}${attachment}${quality}.${extension}`;
   }
 })();
