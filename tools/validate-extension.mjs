@@ -36,7 +36,7 @@ assert(
   "Homebrew cask must install the release macOS zip"
 );
 assert(homebrewCask.includes('app "XVDL.app"'), "Homebrew cask must install XVDL.app");
-assert(homebrewCask.includes('depends_on macos: ">= :sequoia"'), "Homebrew cask must require macOS Sequoia or newer");
+assert(homebrewCask.includes("depends_on macos: :sequoia"), "Homebrew cask must require macOS Sequoia or newer");
 assert(/macOS/i.test(manifest.description || ""), "manifest description should make macOS scope clear");
 assert(manifest.icons?.["128"] === "icons/icon-128.png", "128px icon is required");
 assert(manifest.permissions?.includes("nativeMessaging"), "nativeMessaging permission is required");
