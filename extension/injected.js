@@ -407,7 +407,7 @@
     walk(root, "", null, 0);
     return items;
 
-    function walk(value, tweetId, parentMedia, mediaIndex) {
+    function walk(value, tweetId, parentMedia, mediaIndex, cardMedia = false) {
       if (!value || typeof value !== "object") {
         return;
       }
@@ -418,7 +418,8 @@
 
       seen.add(value);
 
-      const nextTweetId = getTweetId(value) || tweetId;
+      const ownTweetId = getTweetId(value);
+      const nextTweetId = ownTweetId || tweetId;
       const media = getMediaObject(value) || parentMedia;
       const variants = media === value || !media ? getVariants(value) : [];
 
@@ -431,6 +432,7 @@
             mediaId: getMediaId(media || value, variants),
             mediaIndex,
             source,
+            cardMedia,
             poster: getPoster(media || value),
             variants
           });
@@ -439,7 +441,7 @@
 
       if (Array.isArray(value)) {
         for (const [index, child] of value.entries()) {
-          walk(child, nextTweetId, media, getMediaObject(child) ? index + 1 : mediaIndex);
+          walk(child, nextTweetId, media, getMediaObject(child) ? index + 1 : mediaIndex, cardMedia);
         }
         return;
       }
@@ -448,8 +450,29 @@
         if (key === "entities" && (value.extended_entities?.media?.length || value.mediaDetails?.length)) {
           continue;
         }
-        walk(child, nextTweetId, media, mediaIndex);
+        walk(child, nextTweetId, media, mediaIndex, cardMedia);
       }
+
+      if (ownTweetId && value.card) {
+        walk(getUnifiedCardMedia(value.card), ownTweetId, null, 0, true);
+      }
+    }
+  }
+
+  function getUnifiedCardMedia(card) {
+    const bindings = card.legacy?.binding_values || card.binding_values;
+    const binding = Array.isArray(bindings)
+      ? bindings.find((entry) => entry?.key === "unified_card")?.value
+      : bindings?.unified_card;
+    if (typeof binding?.string_value !== "string") {
+      return null;
+    }
+
+    try {
+      const { media_entities } = JSON.parse(binding.string_value) || {};
+      return media_entities && typeof media_entities === "object" ? Object.values(media_entities) : null;
+    } catch {
+      return null;
     }
   }
 
@@ -466,7 +489,7 @@
       return toTweetId(value.rest_id || value.legacy.id_str || value.legacy.id);
     }
 
-    return "";
+    return value.__typename === "Tweet" ? toTweetId(value.rest_id) : "";
   }
 
   function isTweetObject(value) {
@@ -594,6 +617,7 @@
       byMedia.set(key, {
         ...previous,
         mediaIndex: previous.mediaIndex || item.mediaIndex,
+        cardMedia: previous.cardMedia || item.cardMedia,
         poster: previous.poster || item.poster,
         variants: [...variants.values()]
       });

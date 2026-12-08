@@ -40,6 +40,69 @@ test("resolves the video when the requested tweet quotes a video tweet", async (
   assert.ok(message.items.some((item) => item.variants[0].url === videoUrl));
 });
 
+test("extracts a promoted website card's video from the timeline response", async () => {
+  const tweet = makePromotedTweet();
+  const timeline = {
+    entryId: `promoted-tweet-${outerTweetId}`,
+    content: {
+      itemContent: {
+        tweet_results: { result: tweet },
+        promotedMetadata: { impressionId: "example" }
+      }
+    }
+  };
+  const probe = createProbe(new Map(), timeline);
+  const message = await probe.timeline();
+
+  assert.equal(message.type, "media-items");
+  assert.equal(message.items.length, 1);
+  const [item] = message.items;
+  assert.equal(item.tweetId, outerTweetId);
+  assert.equal(item.sourceTweetId, outerTweetId);
+  assert.equal(item.cardMedia, true);
+  assert.equal(item.poster, "https://pbs.twimg.com/ext_tw_video_thumb/example/img/card.jpg");
+  assert.equal(item.variants[0].url, videoUrl);
+});
+
+test("the post lookup also resolves card media when present", async () => {
+  const tweet = makePromotedTweet();
+  const probe = createProbe(new Map([[outerTweetId, tweetResult(tweet)]]));
+  const message = await probe(outerTweetId);
+  assert.equal(message.type, "media-items");
+  assert.equal(message.items[0].variants[0].url, videoUrl);
+});
+
+test("malformed card data does not discard a post's regular video", async () => {
+  const tweet = makeVideoTweet(outerTweetId);
+  tweet.card = { legacy: { binding_values: [{ key: "unified_card", value: { string_value: "{" } }] } };
+  const message = await createProbe(new Map([[outerTweetId, tweetResult(tweet)]]))(outerTweetId);
+  assert.equal(message.type, "media-items");
+  assert.equal(message.items.length, 1);
+  assert.equal(message.items[0].variants[0].url, videoUrl);
+});
+
+function makePromotedTweet() {
+  const media = makeVideoTweet(outerTweetId).legacy.extended_entities.media[0];
+  Object.assign(media, {
+    expanded_url: "",
+    media_url_https: "https://pbs.twimg.com/ext_tw_video_thumb/example/img/card.jpg",
+    type: "video"
+  });
+  return {
+    rest_id: outerTweetId,
+    legacy: { id_str: outerTweetId, full_text: "Promoted post" },
+    card: {
+      legacy: {
+        name: "unified_card",
+        binding_values: [{
+          key: "unified_card",
+          value: { string_value: JSON.stringify({ type: "video_website", media_entities: { "13_example": media } }) }
+        }]
+      }
+    }
+  };
+}
+
 function makeVideoTweet(tweetId) {
   return {
     rest_id: tweetId,
@@ -76,13 +139,15 @@ function tweetResult(result) {
   };
 }
 
-function createProbe(responses) {
+function createProbe(responses, timeline) {
   const listeners = new Map();
   let receiveMessage;
   const window = {
     fetch: async (url) => {
-      const variables = JSON.parse(new URL(url, "https://x.com").searchParams.get("variables"));
-      return new Response(JSON.stringify(responses.get(variables.tweetId)), {
+      const request = new URL(url, "https://x.com");
+      const variables = JSON.parse(request.searchParams.get("variables"));
+      const response = variables ? responses.get(variables.tweetId) : timeline;
+      return new Response(JSON.stringify(response), {
         headers: { "content-type": "application/json" },
         status: 200
       });
@@ -111,7 +176,7 @@ function createProbe(responses) {
     XMLHttpRequest: MockXmlHttpRequest
   });
 
-  return (tweetId) => new Promise((resolve) => {
+  const resolveTweet = (tweetId) => new Promise((resolve) => {
     receiveMessage = resolve;
     listeners.get("message")({
       data: {
@@ -122,6 +187,11 @@ function createProbe(responses) {
       source: window
     });
   });
+  resolveTweet.timeline = () => new Promise((resolve, reject) => {
+    receiveMessage = resolve;
+    window.fetch("https://x.com/i/api/graphql/example/HomeTimeline").catch(reject);
+  });
+  return resolveTweet;
 }
 
 test("keeps both videos from the reported tweet separate despite identical expanded URLs", async () => {

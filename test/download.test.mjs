@@ -471,6 +471,30 @@ test("direct and quoted videos retain separate owners even when both are attachm
   await pending;
 });
 
+test("a promoted card can download its video without a post permalink", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const page = createPage();
+  const [card] = await reportedMediaItems();
+  card.cardMedia = true;
+  page.receiveMedia([card]);
+  page.location.href = "https://x.com/home";
+  page.host.article = new Element();
+  page.host.video.poster = card.poster.replace(/\.jpg$/, "?format=webp&name=medium");
+
+  const pending = page.click();
+  assert.equal(page.downloads.length, 1);
+  assert.equal(page.downloads[0].url, card.variants.at(-1).url);
+  assert.match(page.downloads[0].filename, new RegExp(`^x-${card.tweetId}`));
+  page.complete({ ok: true });
+  await pending;
+  assert.equal(page.toast().dataset.xvdlState, "done");
+
+  const otherTweetId = "2096755738123338147";
+  page.receiveMedia([{ ...card, tweetId: otherTweetId, sourceTweetId: otherTweetId }]);
+  await page.click();
+  assert.equal(page.downloads.length, 1, "a shared poster cannot identify a card's owner on its own");
+});
+
 test("mixed media thumbnails use attachment indices and never bind the photo to a video", async () => {
   const page = createPage();
   const [item] = await reportedMediaItems();

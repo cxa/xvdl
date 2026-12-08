@@ -1,6 +1,7 @@
 (() => {
   const extensionApi = globalThis.browser ?? globalThis.chrome;
   const mediaByTweetId = new Map();
+  const cardMediaByPoster = new Map();
   const mediaResolvers = new Map();
   const buttonContexts = new WeakMap();
   const toastTimers = new WeakMap();
@@ -80,11 +81,20 @@
         }
 
         const items = mediaByTweetId.get(item.tweetId) || [];
-        const index = items.findIndex((previous) => mediaKey(previous) === mediaKey(item));
-        if (index < 0) items.push(mergeMediaItem(null, item));
-        else items[index] = mergeMediaItem(items[index], item);
+        const key = mediaKey(item);
+        const index = items.findIndex((previous) => mediaKey(previous) === key);
+        const merged = mergeMediaItem(items[index], item);
+        if (index < 0) items.push(merged);
+        else items[index] = merged;
         mediaByTweetId.set(item.tweetId, items);
         changed.add(item.tweetId);
+
+        if (merged.cardMedia && merged.poster) {
+          const poster = normalizePoster(merged.poster);
+          const matches = cardMediaByPoster.get(poster) || new Map();
+          matches.set(key, merged);
+          cardMediaByPoster.set(poster, matches);
+        }
       }
 
       for (const tweetId of changed) {
@@ -119,6 +129,7 @@
       ...item,
       tweetId: item.tweetId || previous?.tweetId,
       mediaIndex: item.mediaIndex || previous?.mediaIndex || 0,
+      cardMedia: item.cardMedia || previous?.cardMedia,
       poster: item.poster || previous?.poster || "",
       source: item.source || previous?.source || "",
       variants: [...variants.values()].sort(compareVariants)
@@ -341,8 +352,8 @@
     const tweetId = article ? findTweetId(article)
       : getTweetIdFromUrl(host?.href || location.href);
     const media = selectMediaForHost(host, tweetId, article);
-    button.dataset.tweetId = tweetId || "";
-    updateButton(button, media, tweetId);
+    button.dataset.tweetId = tweetId || media?.tweetId || "";
+    updateButton(button, media, button.dataset.tweetId);
     return media;
   }
 
@@ -356,7 +367,7 @@
   }
 
   function selectMediaForHost(host, tweetId, article = host?.closest("article")) {
-    if (!host || !tweetId) return null;
+    if (!host) return null;
     const tweetIds = new Set([tweetId]);
     for (const link of article?.querySelectorAll('a[href*="/status/"]') || []) {
       const id = getTweetIdFromUrl(link.href);
@@ -367,10 +378,15 @@
     const video = host.querySelector("video");
     const posters = [video?.poster, ...[...host.querySelectorAll("img")]
       .map((img) => img.src).filter((url) => /(?:video_thumb|tweet_video_thumb)\//.test(url || ""))]
-      .filter(Boolean);
+      .filter(Boolean)
+      .map(normalizePoster);
     if (posters.length) {
-      const matches = items.filter((item) => posters.some((poster) => normalizePoster(poster) === normalizePoster(item.poster)));
-      return matches.length === 1 ? matches[0] : null;
+      const matches = items.filter((item) => item.poster && posters.includes(normalizePoster(item.poster)));
+      if (matches.length) return matches.length === 1 ? matches[0] : null;
+
+      // A promoted card may link to the advertiser's site instead of its post.
+      const cards = new Map(posters.flatMap((poster) => [...(cardMediaByPoster.get(poster) || [])]));
+      return cards.size === 1 ? cards.values().next().value : null;
     }
     const src = video?.currentSrc || video?.src;
     if (/^https:\/\/video\.twimg\.com\//i.test(src || "")) {
