@@ -1,6 +1,6 @@
 cask "xvdl" do
   version "261219.0"
-  sha256 :no_check
+  sha256 "c152f31139e50c570356301e130b57bc174a8a39cea3ff44b17886303d2f8388"
 
   url "https://github.com/cxa/xvdl/releases/download/v#{version}/XVDL-#{version}-macos.zip"
   name "XVDL"
