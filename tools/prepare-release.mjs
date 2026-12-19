@@ -107,6 +107,13 @@ Then enable XVDL in \`Safari > Settings > Extensions\` and grant website access 
 5. Grant website access for \`x.com\` and \`twitter.com\`.
 
 For Safari web apps created with Add to Dock, open the web app, choose the app name in the menu bar, then \`Settings > Extensions\`, enable XVDL, and grant website access.
+
+### iPhone & iPad (Shortcut)
+
+1. Download \`XVDL.shortcut\` from this release and tap **Add Shortcut**.
+2. In X, tap Share → **Share via…** → **XVDL**.
+3. On first run, tap **Always Allow** for \`api.fxtwitter.com\`, \`api.vxtwitter.com\`, \`pbs.twimg.com\`, and \`video.twimg.com\`.
+4. Pick one or more videos (including quoted posts); XVDL downloads them into memory and opens the system Share Sheet without saving to Photos.
 `;
 
   await writeFile(path, notes);

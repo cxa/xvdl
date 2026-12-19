@@ -232,9 +232,9 @@ jobs:
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release edit "$RELEASE_TAG" --notes-file "$GITHUB_RELEASE_NOTES"
-            gh release upload "$RELEASE_TAG" "$FINAL_ZIP" "$CHECKSUM_FILE" "$APPCAST_FILE" --clobber
+            gh release upload "$RELEASE_TAG" "$FINAL_ZIP" "$CHECKSUM_FILE" "$APPCAST_FILE" "$PWD/shortcuts/XVDL.shortcut" --clobber
           else
-            gh release create "$RELEASE_TAG" "$FINAL_ZIP" "$CHECKSUM_FILE" "$APPCAST_FILE" \
+            gh release create "$RELEASE_TAG" "$FINAL_ZIP" "$CHECKSUM_FILE" "$APPCAST_FILE" "$PWD/shortcuts/XVDL.shortcut" \
               --title "XVDL $RELEASE_TAG" \
               --notes-file "$GITHUB_RELEASE_NOTES"
           fi
