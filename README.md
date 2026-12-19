@@ -3,7 +3,7 @@
   XVDL
 </h1>
 
-XVDL is a macOS Safari extension and an iPhone/iPad Apple Shortcut for downloading videos from X/Twitter posts. On Mac, it adds an `XVDL` button to videos in Safari (including Safari web apps created with Add to Dock) and saves available MP4 variants to your Downloads folder. On iPhone and iPad, `XVDL.shortcut` lets you pick videos from a post or quoted post via `Share via…` and share them directly through the system Share Sheet without saving to Photos.
+XVDL is a macOS Safari extension and an iPhone/iPad Apple Shortcut for downloading videos from X/Twitter posts. On Mac, it adds an `XVDL` button to videos in Safari (including Safari web apps created with Add to Dock) and saves available MP4 variants to your Downloads folder. On iPhone and iPad, `XVDL.shortcut` lets you pick videos from a post or quoted post via `Share via…` and share them directly through the Open In app picker without saving to Photos.
 
 ## Install
 
@@ -34,7 +34,7 @@ For Safari web apps created with Add to Dock, open the web app, choose the app n
 1. Download [`XVDL.shortcut`](https://github.com/cxa/xvdl/releases/latest/download/XVDL.shortcut) on your iPhone or iPad and tap **Add Shortcut**.
 2. In the X app, tap the share icon on a post, choose **Share via…**, and select **XVDL**.
 3. On first run, tap **Always Allow** when Shortcuts asks to access `api.fxtwitter.com`, `api.vxtwitter.com`, `pbs.twimg.com`, and `video.twimg.com`.
-4. If the post (or its quoted post) contains multiple videos, pick one or more from the list. XVDL downloads them into memory and opens the system Share Sheet directly without saving to Photos.
+4. If the post (or its quoted post) contains multiple videos, pick one or more from the list. XVDL downloads them into memory and opens the Open In app picker directly without saving to Photos.
 
 Tip: to use the XVDL image icon on your Home Screen, save `extension/icons/icon-256.png` to Photos, open **XVDL** in Shortcuts, tap **… → Share → Add to Home Screen**, and choose that image.
 
@@ -62,7 +62,7 @@ Versions before 260907.1 need one manual or Homebrew upgrade to get the built-in
 - Only download videos that you own, have permission to save, or are otherwise authorized to download.
 - XVDL does not collect, store, sell, or transmit user data.
 - XVDL does not upload downloaded media or video metadata to any server.
-- On iPhone and iPad, `XVDL.shortcut` fetches public post metadata from `api.fxtwitter.com` (with `api.vxtwitter.com` fallback) and downloads media directly from `video.twimg.com` into memory before opening the Share Sheet.
+- On iPhone and iPad, `XVDL.shortcut` fetches public post metadata from `api.fxtwitter.com` (with `api.vxtwitter.com` fallback) and downloads media directly from `video.twimg.com` into memory before opening the Open In app picker.
 - Update checks contact GitHub for the public release feed; they do not include your X account, posts, or downloaded media.
 
 ## Build From Source

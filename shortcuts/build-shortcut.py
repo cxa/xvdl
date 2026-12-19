@@ -323,6 +323,16 @@ class ShortcutBuilder:
     def share(self, input_tok: dict[str, Any]) -> None:
         self.add("is.workflow.actions.share", {"WFInput": attachment(input_tok)})
 
+    def open_in(self, input_tok: dict[str, Any]) -> None:
+        self.add(
+            "is.workflow.actions.openin",
+            {
+                "WFInput": attachment(input_tok),
+                "WFOpenInAskWhenRun": True,
+                "UUID": new_uuid(),
+            },
+        )
+
     def alert(self, title: str, message: str, show_cancel: bool = False) -> None:
         self.add(
             "is.workflow.actions.alert",
@@ -658,7 +668,8 @@ def build() -> dict[str, Any]:
     b.set_var("FileIdx", file_zero)
     rg_dl = b.repeat_start(var_token("Chosen"))
     next_file_idx = b.math_add_one(var_token("FileIdx"))
-    b.set_var("FileIdx", next_file_idx)
+    file_idx_int = b.round_normal(next_file_idx)
+    b.set_var("FileIdx", file_idx_int)
 
     item_name = b.gettext(
         var_token(
@@ -681,8 +692,10 @@ def build() -> dict[str, Any]:
     b.append_var("Videos", renamed)
     b.repeat_end(rg_dl)
 
-    # 7. Pop iOS Share Sheet with downloaded video(s).
-    b.share(var_token("Videos"))
+    # 7. Open each downloaded video with the Open In app picker (zero Photos/Files residue).
+    rg_open = b.repeat_start(var_token("Videos"))
+    b.open_in(var_token("Repeat Item"))
+    b.repeat_end(rg_open)
 
     icon_data = ICON_PATH.read_bytes()
     return {

@@ -113,7 +113,7 @@ For Safari web apps created with Add to Dock, open the web app, choose the app n
 1. Download \`XVDL.shortcut\` from this release and tap **Add Shortcut**.
 2. In X, tap Share → **Share via…** → **XVDL**.
 3. On first run, tap **Always Allow** for \`api.fxtwitter.com\`, \`api.vxtwitter.com\`, \`pbs.twimg.com\`, and \`video.twimg.com\`.
-4. Pick one or more videos (including quoted posts); XVDL downloads them into memory and opens the system Share Sheet without saving to Photos.
+4. Pick one or more videos (including quoted posts); XVDL downloads them into memory and opens the Open In app picker without saving to Photos.
 `;
 
   await writeFile(path, notes);
