@@ -1,7 +1,7 @@
 {
   "name": "xvdl",
-  "version": "261208.0",
-  "buildVersion": 5,
+  "version": "261219.0",
+  "buildVersion": 6,
   "private": true,
   "description": "macOS Safari Web Extension for downloading videos from X/Twitter posts.",
   "scripts": {
