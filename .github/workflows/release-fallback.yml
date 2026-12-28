@@ -1,0 +1,46 @@
+name: Retry macOS release on Intel
+
+"on":
+  workflow_run:
+    workflows: ["Release macOS build"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  check:
+    if: >-
+      (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out') &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/release.yml' &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      tag: ${{ steps.queue.outputs.tag }}
+    steps:
+      # Only run the detector from the default branch, never from a failed run.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/release-fallback.mjs
+          sparse-checkout-cone-mode: false
+      - id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/release-fallback.mjs
+
+  intel:
+    needs: check
+    if: needs.check.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.check.outputs.tag }}
+      intel: true
+    secrets: inherit

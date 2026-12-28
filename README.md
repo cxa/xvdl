@@ -81,6 +81,8 @@ In Xcode, select your signing team, build and run `XVDL`, then enable the extens
 
 `npm run release:prepare` updates the package, extension manifest, README, release notes, and Homebrew cask version, and increments the numeric build version used by Sparkle. Run `npm run package:safari` to sync the Xcode project before building.
 
+Tag pushes and manual releases use the ARM runner (`macos-15`) first. If GitHub reports that no runner picked up the job, **Retry macOS release on Intel** automatically retries the same tag once on `macos-15-intel`. The original run stays marked as failed. Check the retry workflow for the final result. Manual cancellations and failures after a runner starts do not trigger a retry.
+
 The release workflow signs and notarizes the app, then signs `appcast.xml` and the update archive with the `SPARKLE_PRIVATE_KEY` repository secret. Keep that key backed up; its public key is pinned in `tools/safari/Info.plist`. After the GitHub Release is published, run `npm run homebrew:cask -- --fetch-release-sha` to pin the cask checksum to the released zip.
 
 ---

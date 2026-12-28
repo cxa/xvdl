@@ -1,4 +1,6 @@
 name: Release macOS build
+# workflow_run doesn't include workflow_dispatch inputs. Preserve the requested tag.
+run-name: Release ${{ inputs.tag || github.ref_name }}
 
 "on":
   push:
@@ -10,6 +12,14 @@ name: Release macOS build
         description: "Existing release tag, for example v260430.0"
         required: true
         type: string
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      intel:
+        required: true
+        type: boolean
 
 permissions:
   contents: write
@@ -17,10 +27,12 @@ permissions:
 jobs:
   release:
     name: Build, notarize, and publish
-    runs-on: macos-15
+    runs-on: ${{ inputs.intel && 'macos-15-intel' || 'macos-15' }}
+    concurrency: release-${{ inputs.tag || github.ref_name }}
     timeout-minutes: 45
 
     env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
@@ -32,24 +44,17 @@ jobs:
       - name: Resolve release tag
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            RELEASE_TAG="${{ inputs.tag }}"
-          else
-            RELEASE_TAG="${GITHUB_REF_NAME}"
-          fi
-
           if ! [[ "$RELEASE_TAG" =~ ^v[0-9]{6}\.[0-9]+$ ]]; then
             echo "::error::Release tag must use yymmdd.patch format, for example v260430.0; got $RELEASE_TAG"
             exit 1
           fi
 
-          echo "RELEASE_TAG=$RELEASE_TAG" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
 
       - name: Checkout
         uses: actions/checkout@v6
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v5
@@ -57,8 +62,14 @@ jobs:
           node-version: "24"
 
       - name: Validate version and extension
+        env:
+          EXPECTED_SHA: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.head_sha || '' }}
         run: |
           set -euo pipefail
+          if [ -n "$EXPECTED_SHA" ] && [ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]; then
+            echo "::error::The release tag moved after the ARM run."
+            exit 1
+          fi
           PACKAGE_VERSION="$(node -p "require('./package.json').version")"
           if [ "v$PACKAGE_VERSION" != "$RELEASE_TAG" ]; then
             echo "::error::package.json version $PACKAGE_VERSION does not match release tag $RELEASE_TAG"
@@ -139,7 +150,7 @@ jobs:
 
           for SIGNED_BUNDLE in "$APP_PATH" "$APP_PATH/Contents/PlugIns/XVDL Extension.appex"; do
             ENTITLEMENTS="$(codesign -d --entitlements :- "$SIGNED_BUNDLE" 2>/dev/null || true)"
-            if printf "%s" "$ENTITLEMENTS" | grep -q "com.apple.security.get-task-allow"; then
+            if grep -q "com.apple.security.get-task-allow" <<< "$ENTITLEMENTS"; then
               echo "::error::$SIGNED_BUNDLE includes com.apple.security.get-task-allow, which cannot be notarized"
               exit 1
             fi
@@ -147,7 +158,7 @@ jobs:
 
           EXTENSION_ENTITLEMENTS="$(codesign -d --entitlements :- "$APP_PATH/Contents/PlugIns/XVDL Extension.appex" 2>/dev/null || true)"
           for REQUIRED_ENTITLEMENT in "com.apple.security.network.client" "com.apple.security.files.downloads.read-write"; do
-            if ! printf "%s" "$EXTENSION_ENTITLEMENTS" | grep -q "$REQUIRED_ENTITLEMENT"; then
+            if ! grep -q "$REQUIRED_ENTITLEMENT" <<< "$EXTENSION_ENTITLEMENTS"; then
               echo "::error::XVDL Extension is missing $REQUIRED_ENTITLEMENT"
               exit 1
             fi
@@ -220,6 +231,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INTEL_RETRY: ${{ inputs.intel }}
         run: |
           set -euo pipefail
           RELEASE_NOTES="$PWD/RELEASE_NOTES.md"
@@ -231,6 +243,10 @@ jobs:
           awk 'NR == 1 && /^# / { skip_blank = 1; next } skip_blank && /^$/ { skip_blank = 0; next } { skip_blank = 0; print }' "$RELEASE_NOTES" > "$GITHUB_RELEASE_NOTES"
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [ "$INTEL_RETRY" = "true" ]; then
+              echo "Release $RELEASE_TAG already exists. Skipping automatic publication."
+              exit 0
+            fi
             gh release edit "$RELEASE_TAG" --notes-file "$GITHUB_RELEASE_NOTES"
             gh release upload "$RELEASE_TAG" "$FINAL_ZIP" "$CHECKSUM_FILE" "$APPCAST_FILE" "$PWD/shortcuts/XVDL.shortcut" --clobber
           else
