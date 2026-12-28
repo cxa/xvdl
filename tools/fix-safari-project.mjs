@@ -1,12 +1,22 @@
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
-const projectPath = join(root, "Safari", "XVDL", "XVDL.xcodeproj", "project.pbxproj");
+const root = fileURLToPath(new URL("..", import.meta.url));
+const projectDir = join(root, "Safari", "XVDL", "XVDL.xcodeproj");
+const projectPath = join(projectDir, "project.pbxproj");
 const appTargetDir = join(root, "Safari", "XVDL", "XVDL");
 const extensionTargetDir = join(root, "Safari", "XVDL", "XVDL Extension");
 const safariTemplateDir = join(root, "tools", "safari");
+
+// Xcode 27 generates project.xcproj. Let Xcode normalize it before applying
+// the same target settings and package references as older converters.
+if (existsSync(join(projectDir, "project.xcproj"))) {
+  execFileSync("xcrun", ["xcodebuild", "-project", projectDir, "-convert-project", "pbxproj"], { stdio: "inherit" });
+}
+
 const project = await readFile(projectPath, "utf8");
 const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 
@@ -18,16 +28,20 @@ let fixed = project
   .replace(/MARKETING_VERSION = [^;]+;/g, `MARKETING_VERSION = ${pkg.version};`);
 
 if (!fixed.includes("https://github.com/sparkle-project/Sparkle")) {
-  const parsed = spawnSync("plutil", ["-convert", "json", "-o", "-", projectPath], { encoding: "utf8" });
-  if (parsed.status !== 0) throw new Error(parsed.stderr);
-  const { objects } = JSON.parse(parsed.stdout);
+  const { objects } = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", projectPath]));
   const appTarget = Object.values(objects).find((item) => item.isa === "PBXNativeTarget" && item.name === "XVDL");
   const frameworks = appTarget.buildPhases.find((id) => objects[id].isa === "PBXFrameworksBuildPhase");
+  // Xcode's conversion omits empty package product lists.
+  const dependencies = "name = XVDL;\n\t\t\tpackageProductDependencies = (";
+  if (!appTarget.packageProductDependencies) {
+    fixed = fixed.replace("name = XVDL;\n\t\t\tproductName = XVDL;", `${dependencies}\n\t\t\t);\n\t\t\tproductName = XVDL;`);
+  }
+  if (!fixed.includes(dependencies)) throw new Error("Could not locate XVDL package product dependencies.");
 
   fixed = fixed
     .replace("/* End PBXBuildFile section */", "\t\t535041524B4C450000000003 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 535041524B4C450000000002 /* Sparkle */; };\n/* End PBXBuildFile section */")
     .replace(new RegExp(`(${frameworks} /\\* Frameworks \\*/ = \\{[\\s\\S]*?files = \\(\\n)`), "$1\t\t\t\t535041524B4C450000000003 /* Sparkle in Frameworks */,\n")
-    .replace("name = XVDL;\n\t\t\tpackageProductDependencies = (", "name = XVDL;\n\t\t\tpackageProductDependencies = (\n\t\t\t\t535041524B4C450000000002 /* Sparkle */,")
+    .replace(dependencies, "$&\n\t\t\t\t535041524B4C450000000002 /* Sparkle */,")
     .replace('\t\t\tprojectDirPath = "";', '\t\t\tpackageReferences = (535041524B4C450000000001 /* Sparkle */,);\n\t\t\tprojectDirPath = "";')
     .replace("/* End PBXProject section */", `/* End PBXProject section */
 
@@ -78,7 +92,7 @@ await writeFile(
 );
 
 function updateBuildConfigurations(input, infoplistLine, settings) {
-  const configurationPattern = /(\t\t[A-Z0-9]+ \/\* (?:Debug|Release) \*\/ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n)([\s\S]*?)(\n\t\t\t};\n\t\t\tname = (?:Debug|Release);\n\t\t};)/g;
+  const configurationPattern = /(isa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n)([\s\S]*?)(\n\t\t\t};\n\t\t\tname = (?:Debug|Release);\n\t\t};)/g;
   let matched = 0;
 
   const output = input.replace(configurationPattern, (block, prefix, body, suffix) => {
