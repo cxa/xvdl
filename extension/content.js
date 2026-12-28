@@ -5,6 +5,7 @@
   const mediaResolvers = new Map();
   const buttonContexts = new WeakMap();
   const toastTimers = new WeakMap();
+  let detailHosts = new Set();
   let observer = null;
   let scanScheduled = false;
   let activeDownloads = 0;
@@ -22,20 +23,20 @@
   }
 
   function start() {
-    scan();
-
     observer = new MutationObserver(scheduleScan);
     observer.observe(document.documentElement, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["href", "src", "poster", "aria-label", "data-testid"]
+      attributeFilter: ["href", "src", "poster", "aria-label", "data-testid", "hidden"]
     });
 
     window.addEventListener("locationchange", scheduleScan);
+    window.addEventListener("resize", scheduleScan);
     window.addEventListener("scroll", maybeShowUpdate, { passive: true });
     document.addEventListener("visibilitychange", maybeShowUpdate);
     patchHistory();
+    scan();
   }
 
   function injectPageProbe() {
@@ -153,11 +154,11 @@
   }
 
   function scan() {
+    enhanceStandaloneVideoPlayers();
     for (const article of document.querySelectorAll('article[data-testid="tweet"], article')) {
       enhanceArticle(article);
     }
 
-    enhanceStandaloneVideoPlayers();
     enhanceVideoThumbnails();
     maybeShowUpdate();
   }
@@ -251,30 +252,39 @@
 
   function enhanceStandaloneVideoPlayers() {
     const tweetId = getTweetIdFromUrl(location.href);
-    if (!tweetId) {
-      return;
-    }
+    const targets = new Set();
+    for (const video of tweetId ? document.querySelectorAll("video") : []) {
+      if (video.closest("article")) continue;
+      observer?.observe(video, { attributes: true, attributeFilter: ["style", "class"] });
+      const target = normalizeStandaloneVideoHost(video);
+      if (!target) continue;
+      const media = selectMediaForHost(target, tweetId);
+      if (!chooseBestVariant(media)) continue;
 
-    const candidates = document.querySelectorAll('[data-testid="videoPlayer"], video');
-
-    for (const candidate of candidates) {
-      const target = normalizeStandaloneVideoHost(candidate);
-      if (!target) {
-        continue;
-      }
-
+      targets.add(target);
+      target.classList.remove("xvdl-thumbnail-overlay-host");
       target.classList.add("xvdl-video-overlay-host", "xvdl-detail-overlay-host");
 
       const button = target.querySelector(":scope > .xvdl-download-button") || createButton();
       button.classList.remove("xvdl-download-button--thumbnail");
       button.classList.add("xvdl-download-button--detail");
       buttonContexts.set(button, target);
-      refreshButtonMedia(button);
+      button.dataset.tweetId = tweetId;
+      updateButton(button, media, tweetId);
 
       if (button.parentElement !== target) {
         target.append(button);
       }
     }
+
+    // X can reuse a container and replace its classes while leaving our button in it.
+    for (const host of detailHosts) {
+      if (targets.has(host)) continue;
+      host.querySelector(":scope > .xvdl-download-button--detail")?.remove();
+      if (updatePrompt?.parentElement === host) updatePrompt.remove();
+      host.classList.remove("xvdl-video-overlay-host", "xvdl-detail-overlay-host");
+    }
+    detailHosts = targets;
   }
 
   function enhanceVideoThumbnail(link) {
@@ -311,7 +321,7 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "xvdl-download-button";
-    button.setAttribute("aria-label", "Download video");
+    button.setAttribute("aria-label", "XVDL Download video");
     button.title = "Download video";
     button.innerHTML = [
       '<svg class="xvdl-download-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none">',
@@ -659,39 +669,24 @@
     return [...hosts];
   }
 
-  function normalizeStandaloneVideoHost(candidate) {
-    if (!(candidate instanceof HTMLElement) || candidate.closest("article")) {
-      return null;
-    }
+  function normalizeStandaloneVideoHost(video) {
+    if (!video.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
+    const rect = video.getBoundingClientRect();
+    if (rect.width <= 120 || rect.height <= 120) return null;
 
-    const player = candidate.closest('[data-testid="videoPlayer"]');
-    if (player instanceof HTMLElement && !player.closest("article") && player.querySelectorAll("video").length <= 1) {
-      return player;
-    }
-
-    const video = candidate instanceof HTMLVideoElement ? candidate : candidate.querySelector("video");
-    if (!(video instanceof HTMLVideoElement)) {
-      return null;
-    }
-
-    let host = video.parentElement;
-    let depth = 0;
-
-    while (host instanceof HTMLElement && depth < 6) {
-      if (host.closest("article")) {
-        return null;
-      }
-
-      const rect = host.getBoundingClientRect();
-      if (rect.width > 120 && rect.height > 120) {
+    // The detail button is anchored to the top right. Never climb into a
+    // page-sized wrapper just because a hidden or small video lives inside it.
+    const player = video.closest('[data-testid="videoPlayer"]');
+    for (const host of [player, video.parentElement]) {
+      if (!(host instanceof HTMLElement) || host === document.body || host === document.documentElement) continue;
+      if (host.querySelectorAll("video").length !== 1) continue;
+      const bounds = host.getBoundingClientRect();
+      if (bounds.width > 120 && bounds.height > 120 &&
+          Math.abs(bounds.right - rect.right) <= 12 && Math.abs(bounds.top - rect.top) <= 48) {
         return host;
       }
-
-      host = host.parentElement;
-      depth += 1;
     }
-
-    return video.parentElement instanceof HTMLElement ? video.parentElement : null;
+    return null;
   }
 
   function findThumbnailOverlayHost(link) {

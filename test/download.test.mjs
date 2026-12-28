@@ -238,7 +238,11 @@ function createPage({ updateVersion = "", backgroundUnavailable = false, backgro
       readyState: "loading", addEventListener() {},
       visibilityState: updateVersion ? "visible" : "hidden",
       querySelector: () => host.children.find((child) => child.classList.contains("xvdl-toast--visible")),
-      querySelectorAll: () => [host],
+      querySelectorAll(selector) {
+        if (selector === "video") return host.querySelectorAll("video");
+        if (selector === '[data-testid="videoPlayer"], video') return [host.player, host.video].filter(Boolean);
+        return [host];
+      },
       createElement: () => new Element(),
       head: { appendChild() {} }
     }
@@ -329,7 +333,8 @@ class Element {
   addEventListener(type, listener) { this.listeners[type] = listener; }
   click() { return this.listeners.click?.(); }
   get isConnected() { return Boolean(this.parentElement); }
-  getBoundingClientRect() { return { width: 600, height: 400, top: 0, bottom: 400 }; }
+  checkVisibility() { return !this.hidden; }
+  getBoundingClientRect() { return { width: 600, height: 400, top: 0, bottom: 400, left: 0, right: 600 }; }
   remove() {
     if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((child) => child !== this);
     this.parentElement = null;
@@ -527,6 +532,50 @@ async function reportedMediaItems() {
     variants: media.video_info.variants.map((variant) => ({ ...variant, contentType: variant.content_type }))
   }));
 }
+
+test("hidden and undersized videos cannot put a detail button on a page-sized ancestor", () => {
+  const page = createPage();
+  const video = page.host.video;
+  video.hidden = true;
+  page.check.enhanceStandaloneVideoPlayers();
+  assert.equal(page.host.children.length, 0);
+  video.hidden = false;
+  video.getBoundingClientRect = () => ({ width: 0, height: 0, top: 0, right: 0 });
+  page.check.enhanceStandaloneVideoPlayers();
+  assert.equal(page.host.children.length, 0);
+  video.getBoundingClientRect = () => ({ width: 240, height: 160, top: 100, right: 240 });
+  page.check.enhanceStandaloneVideoPlayers();
+  assert.equal(page.host.children.length, 0);
+});
+
+test("a standalone player needs matching post media and loses its overlay when emptied", () => {
+  const page = createPage();
+  const { host } = page;
+  host.player = host;
+  const poster = host.video.poster;
+  host.video.poster = "https://pbs.twimg.com/ext_tw_video_thumb/other.jpg";
+  page.check.enhanceStandaloneVideoPlayers();
+  assert.equal(host.children.length, 0);
+  host.video.poster = poster;
+  page.check.enhanceStandaloneVideoPlayers();
+  assert.equal(host.children.length, 1);
+  host.video = null;
+  page.check.enhanceStandaloneVideoPlayers();
+  assert.equal(host.children.length, 0);
+  assert.ok(!host.classList.contains("xvdl-video-overlay-host"));
+  assert.ok(!host.classList.contains("xvdl-detail-overlay-host"));
+});
+
+test("leaving a post clears the detail overlay even if the player stays mounted", () => {
+  const page = createPage();
+  page.check.enhanceStandaloneVideoPlayers();
+  assert.equal(page.host.children.length, 1);
+  page.host.classes.clear();
+  page.location.href = "https://x.com/home";
+  page.check.enhanceStandaloneVideoPlayers();
+  assert.equal(page.host.children.length, 0);
+  assert.ok(!page.host.classList.contains("xvdl-video-overlay-host"));
+});
 
 test("a thumbnail becoming a standalone player reuses its button and updates its media binding", async () => {
   const page = createPage();
