@@ -1,11 +1,10 @@
-# XVDL v261219.0
+# XVDL v261228.0
 
 ## What's Changed
 
-- Adds `XVDL.shortcut` for iPhone and iPad to download and share X videos directly from **Share via…**.
-- Supports posts with multiple videos (with a multi-select picker) and videos in quoted posts.
-- Downloads selected MP4s into memory and opens the Open In app picker without saving to Photos.
-- Uses guarded flat dictionary lookups to avoid key-path errors when posts have no quote or missing metadata fields.
+- Fixes a Safari issue where the XVDL button could float over a blank area of X. In the video detail view, the button now appears only when a visible video has a matching MP4.
+- Removes the button when X hides or removes the video, or when you leave the post.
+- Includes “XVDL” in the download button’s accessible name for voice control.
 
 ## Install
 
@@ -21,7 +20,7 @@ Then enable XVDL in `Safari > Settings > Extensions` and grant website access fo
 
 ### Manual
 
-1. Download `XVDL-261219.0-macos.zip` from this release.
+1. Download `XVDL-261228.0-macos.zip` from this release.
 2. Unzip it and move `XVDL.app` to `/Applications`.
 3. Open `XVDL.app` once.
 4. Enable XVDL in `Safari > Settings > Extensions`.
@@ -34,4 +33,4 @@ For Safari web apps created with Add to Dock, open the web app, choose the app n
 1. Download `XVDL.shortcut` from this release and tap **Add Shortcut**.
 2. In X, tap Share → **Share via…** → **XVDL**.
 3. On first run, tap **Always Allow** for `api.fxtwitter.com`, `api.vxtwitter.com`, `pbs.twimg.com`, and `video.twimg.com`.
-4. Pick one or more videos (including quoted posts); XVDL downloads them into memory and opens the Open In app picker without saving to Photos.
+4. Pick one or more videos from the post or a quoted post. XVDL opens the Open In app picker without saving to Photos.
